@@ -18,145 +18,76 @@ package androidx.compose.ui.graphics
 
 import androidx.annotation.FloatRange
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 
 /**
- * Creates a new [PathHitTester] to query whether certain x/y coordinates lie inside a given [Path].
- * A [PathHitTester] is optimized to perform multiple queries against a single path.
- *
- * The result of a query depends on the [fill type][Path.fillType] of the path.
- *
- * If the content of [path] changes, you must call [PathHitTester.updatePath] or create a new
- * [PathHitTester] as [PathHitTester] will cache precomputed values to speed up queries.
- *
- * If [path] contains conic curves, they are converted to quadratic curves during the query process.
- * The tolerance of that conversion is defined by [tolerance]. The tolerance should be appropriate
- * to the coordinate systems used by the caller. For instance if the path is defined in pixels, 0.5
- * (half a pixel) or 1.0 (a pixel) are appropriate tolerances. If the path is normalized and defined
- * in the domain 0..1, the caller should choose a more appropriate tolerance close to or equal to
- * one "query unit". The tolerance must be >= 0.
- *
- * @param path The [Path] to run queries against.
- * @param tolerance When [path] contains conic curves, defines the maximum distance between the
- *   original conic curve and its quadratic approximations. Set to 0.5 by default.
+ * Creates a hit tester for the filled path. Call [PathHitTester.updatePath] after mutation.
+ * Conics are evaluated directly; [tolerance] is retained for source and binary compatibility.
  */
-fun PathHitTester(path: Path, @FloatRange(from = 0.0) tolerance: Float = 0.5f) =
+public fun PathHitTester(path: Path, @FloatRange(from = 0.0) tolerance: Float = 0.5f): PathHitTester =
     PathHitTester().apply { updatePath(path, tolerance) }
 
-private val EmptyPath = Path()
-
 /**
- * A [PathHitTester] is used to query whether certain x/y coordinates lie inside a given [Path]. A
- * [PathHitTester] is optimized to perform multiple queries against a single path.
+ * Cached point containment for a filled path, with implicit contour closing and both fill rules.
+ * A point on a path segment is considered contained, including horizontal edges. As with Path,
+ * input coordinates are Float; geometric calculations use Double. Not safe for concurrent use.
  */
-class PathHitTester {
-    private var path = EmptyPath
-    private var tolerance = 0.5f
+public class PathHitTester {
+    private val intervals = IntervalTree<HitCurve>()
+    private var fillType = PathFillType.NonZero
+    private var valid = true
 
-    // The bounds of [path], precomputed
-    private var bounds = Rect.Zero
-
-    // When cached is set to true, the path's segments are cached inside an [IntervalTree]
-    // to speed up hit testing by performing computations against the segments that cross
-    // the y axis of the test position
-    private val intervals = IntervalTree<PathSegment>()
-
-    // Scratch buffers used to avoid allocations when performing a hit test
-    private val curves = FloatArray(20)
-    private val roots = FloatArray(2)
-
-    /**
-     * Sets the [Path] to run queries against.
-     *
-     * If [path] contains conic curves, they are converted to quadratic curves during the query
-     * process. This value defines the tolerance of that conversion.
-     *
-     * The tolerance should be appropriate to the coordinate systems used by the caller. For
-     * instance if the path is defined in pixels, 0.5 (half a pixel) or 1.0 (a pixel) are
-     * appropriate tolerances. If the path is normalized and defined in the domain 0..1, the caller
-     * should choose a more appropriate tolerance close to or equal to one "query unit". The
-     * tolerance must be >= 0.
-     *
-     * @param path The [Path] to run queries against.
-     * @param tolerance When [path] contains conic curves, defines the maximum distance between the
-     *   original conic curve and its quadratic approximations. Set to 0.5 by default.
-     */
-    fun updatePath(path: Path, @FloatRange(from = 0.0) tolerance: Float = 0.5f) {
-        this.path = path
-        this.tolerance = tolerance
-        bounds = path.getBounds()
-
+    /** Rebuilds cached geometry. The tolerance parameter no longer controls conic approximation. */
+    public fun updatePath(path: Path, @FloatRange(from = 0.0) tolerance: Float = 0.5f) {
+        require(tolerance >= 0f)
         intervals.clear()
-        // TODO: We should handle conics ourselves, which would allow us to cheaply query
-        //       the number of segments in the path, which would in turn allow us to allocate
-        //       all of our data structures with an appropriate size to store everything in
-        //       a single array for instance
-        val iterator = path.iterator(PathIterator.ConicEvaluation.AsQuadratics, tolerance)
-        for (segment in iterator) {
+        fillType = path.fillType
+        valid = true
+        var active = false
+        var startX = 0f; var startY = 0f
+        var endX = 0f; var endY = 0f
+        fun add(segment: PathSegment) {
+            val curve = HitCurve(segment)
+            if (!curve.valid) { valid = false; return }
+            // Control hull bounds are conservative even when extrema are rounded.
+            intervals.addInterval(curve.minY, curve.maxY, curve)
+        }
+        fun closeContour() {
+            if (active && (endX != startX || endY != startY)) {
+                add(PathSegment(PathSegment.Type.Line, floatArrayOf(endX, endY, startX, startY), 0f))
+            }
+            active = false
+        }
+        for (segment in path.iterator(PathIterator.ConicEvaluation.AsConic, tolerance)) {
+            val p = segment.points
             when (segment.type) {
-                PathSegment.Type.Line,
-                PathSegment.Type.Quadratic,
-                PathSegment.Type.Cubic -> {
-                    val (min, max) = computeVerticalBounds(segment, curves)
-                    intervals.addInterval(min, max, segment)
+                PathSegment.Type.Move -> {
+                    closeContour()
+                    startX = p[0]; startY = p[1]; endX = startX; endY = startY
+                    active = true
                 }
+                PathSegment.Type.Line, PathSegment.Type.Quadratic, PathSegment.Type.Cubic, PathSegment.Type.Conic -> {
+                    if (!active) { startX = p[0]; startY = p[1]; active = true }
+                    add(segment)
+                    endX = p[p.size - 2]; endY = p[p.size - 1]
+                }
+                PathSegment.Type.Close -> closeContour()
                 PathSegment.Type.Done -> break
-                else -> {}
             }
         }
+        closeContour()
     }
 
-    /**
-     * Queries whether the specified [position] is inside this [Path]. The
-     * [path's fill type][Path.fillType] is taken into account to determine if the point lies inside
-     * this path or not.
-     *
-     * @param position The x/y coordinates of the point to test.
-     * @return True if [position] is inside this path, false otherwise.
-     */
-    operator fun contains(position: Offset): Boolean {
-        // TODO: If/when Compose supports inverse fill types, compute this value
-        val isInverse = false
-
-        if (path.isEmpty || position !in bounds) {
-            return isInverse
-        }
-
-        val (x, y) = position
-        val curvesArray = curves
-        val rootsArray = roots
-
-        var winding = 0
-
-        intervals.forEach(y) { interval ->
-            val segment = interval.data!!
-            val points = segment.points
-            when (segment.type) {
-                PathSegment.Type.Line -> {
-                    winding += lineWinding(points, x, y)
-                }
-                PathSegment.Type.Quadratic -> {
-                    winding += quadraticWinding(points, x, y, curvesArray, rootsArray)
-                }
-                PathSegment.Type.Cubic -> {
-                    winding += cubicWinding(points, x, y, curvesArray, rootsArray)
-                }
-                PathSegment.Type.Done -> return@forEach
-                else -> {} // Nothing to do for Move, Conic
+    /** Returns true for filled interior or segment boundary. */
+    public operator fun contains(position: Offset): Boolean {
+        if (!valid || !position.x.isFinite() || !position.y.isFinite()) return false
+        var winding = 0L
+        var boundary = false
+        intervals.forEach(position.y) { interval ->
+            if (!boundary) {
+                val value = interval.data!!.winding(position.x.toDouble(), position.y.toDouble())
+                if (value == OnPathBoundary) boundary = true else winding += value
             }
         }
-
-        val isEvenOdd = path.fillType == PathFillType.EvenOdd
-        if (isEvenOdd) {
-            winding = winding and 1
-        }
-
-        if (winding != 0) {
-            return !isInverse
-        }
-
-        // TODO: handle cases where the point is on the curve
-
-        return false
+        return boundary || if (fillType == PathFillType.EvenOdd) (winding and 1L) != 0L else winding != 0L
     }
 }

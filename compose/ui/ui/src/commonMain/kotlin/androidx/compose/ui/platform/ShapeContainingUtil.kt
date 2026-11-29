@@ -17,143 +17,119 @@
 package androidx.compose.ui.platform
 
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.PathHitTester
+import androidx.compose.ui.graphics.PathFillType
 
-/**
- * Returns `true` if ([x], [y]) is within [outline]. For some outlines that don't require a [Path],
- * the exact point is used to calculate whether the point is inside [outline]. When a [Path] is
- * required, a 0.01 x 0.01 box around ([x], [y]) is used to intersect with the path to determine the
- * result.
- *
- * The [tmpTouchPointPath] and [tmpOpPath] are temporary Paths that are cleared after use and will
- * be used in the calculation of the intersection. These must be empty when passed as parameters or
- * can be `null` to allocate locally.
- */
+/** Tests a point against the actual outline, without PathOps or a touch rectangle. */
+@Suppress("UNUSED_PARAMETER")
 internal fun isInOutline(
     outline: Outline,
     x: Float,
     y: Float,
     tmpTouchPointPath: Path? = null,
     tmpOpPath: Path? = null,
-): Boolean =
-    when (outline) {
-        is Outline.Rectangle -> isInRectangle(outline.rect, x, y)
-        is Outline.Rounded -> isInRoundedRect(outline, x, y, tmpTouchPointPath, tmpOpPath)
-        is Outline.Generic -> isInPath(outline.path, x, y, tmpTouchPointPath, tmpOpPath)
+): Boolean = containsOutline(outline, x, y, null)
+
+/**
+ * One cache per layer, used on the UI thread. Outlines are snapshots: callers must invalidate
+ * after mutating an already-published Path, or publish a fresh Outline.Generic.
+ */
+internal class OutlineHitTestCache {
+    private var cachedOutline: Outline? = null
+    private var cachedFillType: PathFillType? = null
+    private var tester: PathHitTester? = null
+
+    fun clear() {
+        cachedOutline = null
+        cachedFillType = null
+        tester = null
     }
 
-private fun isInRectangle(rect: Rect, x: Float, y: Float) =
-    rect.left <= x && x < rect.right && rect.top <= y && y < rect.bottom
+    fun contains(outline: Outline, x: Float, y: Float): Boolean =
+        containsOutline(outline, x, y, this)
 
-/** Returns `true` if ([x], [y]) is within [outline]. */
-private fun isInRoundedRect(
-    outline: Outline.Rounded,
-    x: Float,
-    y: Float,
-    touchPointPath: Path?,
-    opPath: Path?,
-): Boolean {
-    val rrect = outline.roundRect
-
-    // first, everything that is outside the rect
-    if (x < rrect.left || x >= rrect.right || y < rrect.top || y >= rrect.bottom) {
-        return false
-    }
-
-    // This algorithm assumes that the corner radius isn't greater than the size of the Rect.
-    // There's a complex algorithm to handle cases beyond that, so we'll fall back to
-    // the Path algorithm to handle it
-    if (!rrect.cornersFit()) {
-        val path = opPath ?: Path()
-        path.addRoundRect(rrect)
-        return isInPath(path, x, y, touchPointPath, opPath)
-    }
-
-    val topLeftX = rrect.left + rrect.topLeftCornerRadius.x
-    val topLeftY = rrect.top + rrect.topLeftCornerRadius.y
-
-    val topRightX = rrect.right - rrect.topRightCornerRadius.x
-    val topRightY = rrect.top + rrect.topRightCornerRadius.y
-
-    val bottomRightX = rrect.right - rrect.bottomRightCornerRadius.x
-    val bottomRightY = rrect.bottom - rrect.bottomRightCornerRadius.y
-
-    val bottomLeftX = rrect.bottom - rrect.bottomLeftCornerRadius.y
-    val bottomLeftY = rrect.left + rrect.bottomLeftCornerRadius.x
-
-    return if (x < topLeftX && y < topLeftY) {
-        // top-left corner
-        isWithinEllipse(x, y, rrect.topLeftCornerRadius, topLeftX, topLeftY)
-    } else if (x < bottomLeftY && y > bottomLeftX) {
-        // bottom-left corner
-        isWithinEllipse(x, y, rrect.bottomLeftCornerRadius, bottomLeftY, bottomLeftX)
-    } else if (x > topRightX && y < topRightY) {
-        // top-right corner
-        isWithinEllipse(x, y, rrect.topRightCornerRadius, topRightX, topRightY)
-    } else if (x > bottomRightX && y > bottomRightY) {
-        // bottom-right corner
-        isWithinEllipse(x, y, rrect.bottomRightCornerRadius, bottomRightX, bottomRightY)
-    } else {
-        true // not at a corner, so it must be inside
+    internal fun containsPath(outline: Outline, x: Float, y: Float): Boolean {
+        val fillType = (outline as? Outline.Generic)?.path?.fillType
+        // Generic has identity semantics, whereas Rounded is structurally immutable.
+        if (cachedOutline != outline || cachedFillType != fillType || tester == null) {
+            val path = when (outline) {
+                is Outline.Generic -> outline.path
+                is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+                is Outline.Rectangle -> error("Rectangle does not need a path hit tester")
+            }
+            val newTester = PathHitTester(path)
+            cachedOutline = outline
+            cachedFillType = fillType
+            tester = newTester
+        }
+        return Offset(x, y) in checkNotNull(tester)
     }
 }
 
-/**
- * Returns `true` if the rounded rectangle has rounded corners that fit within the sides or `false`
- * if the rounded sides add up to a greater size that a side.
- */
-private fun RoundRect.cornersFit() =
-    topLeftCornerRadius.x + topRightCornerRadius.x <= width &&
-        bottomLeftCornerRadius.x + bottomRightCornerRadius.x <= width &&
-        topLeftCornerRadius.y + bottomLeftCornerRadius.y <= height &&
-        topRightCornerRadius.y + bottomRightCornerRadius.y <= height
-
-/**
- * Used to determine whether a point is within a rounded corner, this returns `true` if the point
- * ([x], [y]) is within the ellipse centered at ([centerX], [centerY]) with the horizontal and
- * vertical radii given by [cornerRadius].
- */
-private fun isWithinEllipse(
+private fun containsOutline(
+    outline: Outline,
     x: Float,
     y: Float,
-    cornerRadius: CornerRadius,
-    centerX: Float,
-    centerY: Float,
+    cache: OutlineHitTestCache?,
 ): Boolean {
-    val px = x - centerX
-    val py = y - centerY
-    val radiusX = cornerRadius.x
-    val radiusY = cornerRadius.y
-    return (px * px) / (radiusX * radiusX) + (py * py) / (radiusY * radiusY) <= 1f
+    if (!x.isFinite() || !y.isFinite()) return false
+    return when (outline) {
+        is Outline.Rectangle -> {
+            cache?.clear()
+            with(outline.rect) { left <= x && x < right && top <= y && y < bottom }
+        }
+        is Outline.Rounded -> {
+            val r = outline.roundRect
+            if (r.cornersFit()) {
+                cache?.clear()
+                isInRoundedRect(r, x, y)
+            } else {
+                if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) false
+                else containsPathOutline(outline, x, y, cache)
+            }
+        }
+        is Outline.Generic -> containsPathOutline(outline, x, y, cache)
+    }
 }
 
-/**
- * Returns `true` if the 0.01 x 0.01 box around ([x], [y]) has any point with [path].
- *
- * The [tmpTouchPointPath] and [tmpOpPath] are temporary Paths that are cleared after use and will
- * be used in the calculation of the intersection. These must be empty when passed as parameters or
- * can be `null` to allocate locally.
- */
-private fun isInPath(
-    path: Path,
+private fun containsPathOutline(
+    outline: Outline,
     x: Float,
     y: Float,
-    tmpTouchPointPath: Path?,
-    tmpOpPath: Path?,
-): Boolean {
-    val rect = Rect(x - 0.005f, y - 0.005f, x + 0.005f, y + 0.005f)
-    val touchPointPath = tmpTouchPointPath ?: Path()
-    touchPointPath.addRect(rect)
+    cache: OutlineHitTestCache?,
+): Boolean = (cache ?: OutlineHitTestCache()).containsPath(outline, x, y)
 
-    val opPath = tmpOpPath ?: Path()
-    opPath.op(path, touchPointPath, PathOperation.Intersect)
+private fun isInRoundedRect(r: RoundRect, x: Float, y: Float): Boolean {
+    if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) return false
+    val px = x.toDouble(); val py = y.toDouble()
+    val l = r.left.toDouble(); val t = r.top.toDouble()
+    val rr = r.right.toDouble(); val b = r.bottom.toDouble()
+    val tl = r.topLeftCornerRadius; val tr = r.topRightCornerRadius
+    val bl = r.bottomLeftCornerRadius; val br = r.bottomRightCornerRadius
+    return when {
+        px < l + tl.x && py < t + tl.y -> inEllipse(px, py, tl, l + tl.x, t + tl.y)
+        px > rr - tr.x && py < t + tr.y -> inEllipse(px, py, tr, rr - tr.x, t + tr.y)
+        px < l + bl.x && py > b - bl.y -> inEllipse(px, py, bl, l + bl.x, b - bl.y)
+        px > rr - br.x && py > b - br.y -> inEllipse(px, py, br, rr - br.x, b - br.y)
+        else -> true
+    }
+}
 
-    val isClipped = opPath.isEmpty
-    opPath.reset()
-    touchPointPath.reset()
-    return !isClipped
+private fun RoundRect.cornersFit(): Boolean {
+    val w = right.toDouble() - left; val h = bottom.toDouble() - top
+    return topLeftCornerRadius.x.toDouble() + topRightCornerRadius.x <= w &&
+        bottomLeftCornerRadius.x.toDouble() + bottomRightCornerRadius.x <= w &&
+        topLeftCornerRadius.y.toDouble() + bottomLeftCornerRadius.y <= h &&
+        topRightCornerRadius.y.toDouble() + bottomRightCornerRadius.y <= h
+}
+
+private fun inEllipse(x: Double, y: Double, radius: CornerRadius, cx: Double, cy: Double): Boolean {
+    if (radius.x <= 0f || radius.y <= 0f) return true
+    val dx = (x - cx) / radius.x
+    val dy = (y - cy) / radius.y
+    return dx * dx + dy * dy <= 1.0
 }

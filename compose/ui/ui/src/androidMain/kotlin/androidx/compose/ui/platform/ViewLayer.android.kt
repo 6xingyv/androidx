@@ -311,6 +311,7 @@ internal class ViewLayer(
         val width = size.width
         val height = size.height
         if (width != this.width || height != this.height) {
+            outlineResolver.invalidateHitTestCache()
             pivotX = mTransformOrigin.pivotFractionX * width
             pivotY = mTransformOrigin.pivotFractionY * height
             updateOutlineResolver()
@@ -373,6 +374,7 @@ internal class ViewLayer(
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {}
 
     override fun destroy() {
+        outlineResolver.invalidateHitTestCache()
         isInvalidated = false
         ownerView.requestClearInvalidObservations()
         drawBlock = null
@@ -419,6 +421,7 @@ internal class ViewLayer(
         drawBlock: (canvas: Canvas, parentLayer: GraphicsLayer?) -> Unit,
         invalidateParentLayer: () -> Unit,
     ) {
+        outlineResolver.invalidateHitTestCache()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M || shouldUseDispatchDraw) {
             container.addView(this)
         } else {

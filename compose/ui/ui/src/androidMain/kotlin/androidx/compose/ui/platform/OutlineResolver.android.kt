@@ -130,8 +130,12 @@ internal class OutlineResolver {
     /** True when we are going to clip or have a non-zero elevation for shadows. */
     private var outlineNeeded = false
 
-    private var tmpTouchPointPath: Path? = null
-    private var tmpOpPath: Path? = null
+    private val outlineHitTestCache = OutlineHitTestCache()
+
+    /** Drops cached path geometry before this layer is recycled or resized. */
+    fun invalidateHitTestCache() {
+        outlineHitTestCache.clear()
+    }
 
     /** Updates the values of the outline. Returns `true` when the shape has changed. */
     fun update(
@@ -143,6 +147,9 @@ internal class OutlineResolver {
     ): Boolean {
         cachedOutline.alpha = alpha
         val outlineChanged = this.outline != outline
+        if (outlineChanged || this.rectSize != size || !clipToOutline) {
+            invalidateHitTestCache()
+        }
         if (outlineChanged) {
             this.outline = outline
             cacheIsDirty = true
@@ -163,7 +170,7 @@ internal class OutlineResolver {
         }
         val outline = outline ?: return true
 
-        return isInOutline(outline, position.x, position.y, tmpTouchPointPath, tmpOpPath)
+        return outlineHitTestCache.contains(outline, position.x, position.y)
     }
 
     /**

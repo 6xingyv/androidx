@@ -226,6 +226,7 @@ internal class RenderNodeLayer(
                 renderNode.top + height,
             )
         ) {
+            outlineResolver.invalidateHitTestCache()
             renderNode.setOutline(outlineResolver.androidOutline)
             invalidate()
             matrixCache.invalidate()
@@ -334,6 +335,7 @@ internal class RenderNodeLayer(
     }
 
     override fun destroy() {
+        outlineResolver.invalidateHitTestCache()
         if (renderNode.hasDisplayList) {
             renderNode.discardDisplayList()
         }
@@ -372,6 +374,7 @@ internal class RenderNodeLayer(
         drawBlock: (canvas: Canvas, parentLayer: GraphicsLayer?) -> Unit,
         invalidateParentLayer: () -> Unit,
     ) {
+        outlineResolver.invalidateHitTestCache()
         matrixCache.reset()
         isDirty = false
         isDestroyed = false

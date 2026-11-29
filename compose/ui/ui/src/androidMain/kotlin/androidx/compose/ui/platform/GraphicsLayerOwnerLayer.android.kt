@@ -79,6 +79,7 @@ internal class GraphicsLayerOwnerLayer(
     private var mutatedFields: Int = 0
     private var transformOrigin: TransformOrigin = TransformOrigin.Center
     private var outline: Outline? = null
+    private val outlineHitTestCache = OutlineHitTestCache()
     private var isMatrixDirty = false
     private var isInverseMatrixDirty = false
     private var isIdentity = true
@@ -187,7 +188,9 @@ internal class GraphicsLayerOwnerLayer(
 
         var outlineChanged = false
 
+        if (!graphicsLayer.clip) outlineHitTestCache.clear()
         if (outline != scope.outline) {
+            outlineHitTestCache.clear()
             outlineChanged = true
             outline = scope.outline
             updateOutline()
@@ -235,9 +238,12 @@ internal class GraphicsLayerOwnerLayer(
         val y = position.y
 
         if (graphicsLayer.clip) {
-            return isInOutline(graphicsLayer.outline, x, y)
+            // Externally owned layers can change their outline without a scope update.
+            // Read the current outline, not the last outline from the modifier scope.
+            return outlineHitTestCache.contains(graphicsLayer.outline, x, y)
         }
 
+        outlineHitTestCache.clear()
         return true
     }
 
@@ -251,6 +257,7 @@ internal class GraphicsLayerOwnerLayer(
 
     override fun resize(size: IntSize) {
         if (size != this.size) {
+            outlineHitTestCache.clear()
             if (ownerView.isArrEnabled) {
                 ownerView.voteFrameRate(FrameRateCategory.High.value)
             }
@@ -302,6 +309,7 @@ internal class GraphicsLayerOwnerLayer(
     }
 
     override fun destroy() {
+        outlineHitTestCache.clear()
         frameRate = 0f
         isFrameRateFromParent = false
         drawBlock = null
@@ -352,6 +360,7 @@ internal class GraphicsLayerOwnerLayer(
         }
 
         // recreate a layer
+        outlineHitTestCache.clear()
         graphicsLayer = context.createGraphicsLayer()
         isDestroyed = false
 
