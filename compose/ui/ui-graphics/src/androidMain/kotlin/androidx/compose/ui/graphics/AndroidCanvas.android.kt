@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.graphics
 
+import android.os.Build
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntOffset
@@ -129,7 +130,15 @@ internal class AndroidCanvas() : Canvas {
 
     /** @see Canvas.clipPath */
     override fun clipPath(path: Path, clipOp: ClipOp) {
-        @Suppress("DEPRECATION") internalCanvas.clipPath(path.asAndroidPath(), clipOp.toRegionOp())
+        val outline = path.asAndroidPath()
+        if (
+            clipOp == ClipOp.Intersect &&
+                Build.VERSION.SDK_INT >= 35 &&
+                internalCanvas.isHardwareAccelerated &&
+                LargeOutlineClip.apply(internalCanvas, outline)
+        )
+            return
+        @Suppress("DEPRECATION") internalCanvas.clipPath(outline, clipOp.toRegionOp())
     }
 
     fun ClipOp.toRegionOp(): android.graphics.Region.Op =
