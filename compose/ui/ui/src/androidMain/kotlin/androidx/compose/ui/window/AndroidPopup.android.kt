@@ -917,8 +917,7 @@ internal class PopupLayout(
                 )
         }
 
-        params.x = popupPosition.x
-        params.y = popupPosition.y
+        val positionChanged = params.x != popupPosition.x || params.y != popupPosition.y
 
         if (properties.excludeFromSystemGesture) {
             // Resolve conflict with gesture navigation back when dragging this handle view on the
@@ -926,7 +925,11 @@ internal class PopupLayout(
             popupLayoutHelper.setGestureExclusionRects(this, windowSize.width, windowSize.height)
         }
 
-        popupLayoutHelper.updateViewLayout(windowManager, this, params)
+        if (positionChanged) {
+            params.x = popupPosition.x
+            params.y = popupPosition.y
+            popupLayoutHelper.updateViewLayout(windowManager, this, params)
+        }
     }
 
     /** Remove the view from the [WindowManager]. */
