@@ -1,0 +1,4 @@
+[submodule "compose-multiplatform-desktop"]
+	path = desktop/compose-multiplatform-core
+	url = https://github.com/6xingyv/androidx.git
+	shallow = true
