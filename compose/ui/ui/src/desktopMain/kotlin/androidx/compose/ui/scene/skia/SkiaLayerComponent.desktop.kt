@@ -64,6 +64,7 @@ internal fun SkiaLayerComponent(
     renderDelegate: SkikoRenderDelegate,
     skiaLayerAnalytics: SkiaLayerAnalytics,
     renderSettings: RenderSettings,
+    liveResizeFullClient: Boolean = false,
 ): SkiaLayerComponent = when (renderSettings) {
     is RenderSettings.SwingGraphics -> SwingSkiaLayerComponent(
         mediator = mediator,
@@ -75,6 +76,7 @@ internal fun SkiaLayerComponent(
         windowContext = windowContext,
         renderDelegate = renderDelegate,
         skiaLayerAnalytics = skiaLayerAnalytics,
-        renderSettings = renderSettings
+        renderSettings = renderSettings,
+        liveResizeFullClient = liveResizeFullClient
     )
 }

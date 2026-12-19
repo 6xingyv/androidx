@@ -730,6 +730,13 @@ internal class ComposeSceneMediator(
         interopContainer.postponingExecutingScheduledUpdates {
             canvas.withSceneOffset {
                 with(sceneRenderingScope) {
+                    if (sceneBoundsInPx == null && width > 0 && height > 0 &&
+                        contentComponent.getClientProperty("org.jetbrains.skiko.direct3d.liveResizeFullClient.v1") == true &&
+                        javax.swing.SwingUtilities.getRootPane(contentComponent)
+                            ?.getClientProperty("org.jetbrains.skiko.direct3d.liveResizeAppWindowReady.v1") == windowHandle
+                    ) {
+                        scene.size = IntSize(width, height)
+                    }
                     scene.render(frameRecomposer, asComposeCanvas(), nanoTime)
                 }
             }

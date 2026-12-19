@@ -47,6 +47,7 @@ internal class SurfaceSkiaLayerComponent(
     renderDelegate: SkikoRenderDelegate,
     skiaLayerAnalytics: SkiaLayerAnalytics,
     private val renderSettings: RenderSettings.SkiaSurface,
+    liveResizeFullClient: Boolean,
 ) : SkiaLayerComponent {
     /**
      * See also backend layer for swing interop in [SwingSkiaLayerComponent]
@@ -64,6 +65,7 @@ internal class SurfaceSkiaLayerComponent(
     ) {
 
         init {
+            if (liveResizeFullClient) putClientProperty("org.jetbrains.skiko.direct3d.liveResizeFullClient.v1", true)
             // SkiaLayer never receives focus, only its underlying canvas
             canvas.addFocusListener(object : FocusListener {
                 override fun focusGained(e: FocusEvent?) = onFocusEvent()

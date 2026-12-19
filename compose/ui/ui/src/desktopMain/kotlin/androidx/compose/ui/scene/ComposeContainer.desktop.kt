@@ -113,6 +113,10 @@ internal class ComposeContainer(
      */
     private val layers = mutableListOf<DesktopComposeSceneLayer>()
 
+    private val liveResizeFullClient =
+        isWindowLevel && window is java.awt.Frame &&
+            System.getProperty("skiko.rendering.windows.direct3DSynchronousLiveResize").toBoolean()
+
     private var _windowContainer: JLayeredPane? = null
     var windowContainer: JLayeredPane
         get() = requireNotNull(_windowContainer)
@@ -444,7 +448,8 @@ internal class ComposeContainer(
             windowContext = windowContext,
             renderDelegate = renderDelegate,
             skiaLayerAnalytics = skiaLayerAnalytics,
-            renderSettings = renderSettings
+            renderSettings = renderSettings,
+            liveResizeFullClient = liveResizeFullClient
         )
     }
 
